@@ -92,7 +92,10 @@ tests/corpus/check_corpus.o: tests/corpus/check_corpus.c
 # Fuzz harnesses. Require a clang with libFuzzer; build and run e.g.:
 #   make fuzz CC=clang
 # then ./fuzz_decode -runs=1000000 (Ctrl-C to stop).
-FUZZ_FLAGS = -g -O1 -fsanitize=fuzzer,address,undefined -Ilib
+# -fno-sanitize-recover=all makes UBSan abort (rather than print and
+# continue) so libFuzzer treats undefined behavior as a crash.
+FUZZ_FLAGS = -g -O1 -fsanitize=fuzzer,address,undefined \
+	-fno-sanitize-recover=all -Ilib
 
 fuzz: fuzz_decode fuzz_identify
 
