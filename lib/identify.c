@@ -341,6 +341,8 @@ static uint8_t otsu(const struct quirc *q)
 
 static void area_count(void *user_data, int y, int left, int right)
 {
+	(void)y;
+
 	((struct quirc_region *)user_data)->count += right - left + 1;
 }
 
@@ -541,7 +543,7 @@ static void finder_scan(struct quirc *q, unsigned int y)
 	unsigned int pb[5];
 
 	memset(pb, 0, sizeof(pb));
-	for (x = 0; x < q->w; x++) {
+	for (x = 0; x < (unsigned int)q->w; x++) {
 		int color = row[x] ? 1 : 0;
 
 		if (x && color != last_color) {
@@ -1055,7 +1057,7 @@ static void test_grouping(struct quirc *q, unsigned int i)
 		struct quirc_capstone *c2 = &q->capstones[j];
 		quirc_float_t u, v;
 
-		if (i == j)
+		if ((int)i == j)
 			continue;
 
 		perspective_unmap(c1->c, &c2->center, &u, &v);

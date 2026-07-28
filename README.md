@@ -83,26 +83,15 @@ Build-time requirements
 
 ### make
 
-While we are trying to keep our makefiles portable,
-it might be incompatible with some versions of make.
-
-#### GNU make
-
-Version 4.x and later works. We recommend to use it.
-
-Version prior to 4.0 doesn't work because it doesn't support `!=`.
-
-*Note*: macOS's default version of make is GNU make 3.81 as of writing this.
-
-#### BSD make
-
-It also works.
-You might need to specify the `-r` make option because some of
-the default macros like CFLAGS from sys.mk can cause unintended effects.
+GNU make is required (the makefile uses GNU conditionals and the
+`$(shell ...)` function). Version 3.81 and later works, including the
+version shipped with macOS.
 
 Installation
 ------------
 To build the library and associated demos/tests, type `make`.
+
+To build and run the unit test suite, type `make test`.
 
 Several options can be adjusted at compile time by passing additional arguments
 to `make`. See [Compile-time options](#compile-time-options) section below for details.
