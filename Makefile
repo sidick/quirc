@@ -67,7 +67,7 @@ DEMO_UTIL_OBJ = \
 
 QUIRC_CXXFLAGS = $(QUIRC_CFLAGS) $(OPENCV_CFLAGS) --std=c++17
 
-.PHONY: all test v4l sdl opencv install uninstall clean
+.PHONY: all test corpus fuzz v4l sdl opencv install uninstall clean
 
 all: libquirc.$(LIB_SUFFIX) qrtest
 
@@ -76,6 +76,33 @@ test: unit_tests
 
 unit_tests: tests/unit/unit_tests.o libquirc.a
 	$(CC) -o $@ tests/unit/unit_tests.o libquirc.a $(LDFLAGS) -lm
+
+# Regression corpus: decode the committed images and check payloads.
+# Needs libpng (via the shared dbgutil loader).
+corpus: check_corpus
+	./check_corpus tests/corpus/manifest.txt tests/corpus/images
+
+check_corpus: tests/corpus/check_corpus.o tests/dbgutil.o libquirc.a
+	$(CC) -o $@ tests/corpus/check_corpus.o tests/dbgutil.o libquirc.a \
+		$(LDFLAGS) -lm -ljpeg -lpng
+
+tests/corpus/check_corpus.o: tests/corpus/check_corpus.c
+	$(CC) $(QUIRC_CFLAGS) -Itests -o $@ -c $<
+
+# Fuzz harnesses. Require a clang with libFuzzer; build and run e.g.:
+#   make fuzz CC=clang
+# then ./fuzz_decode -runs=1000000 (Ctrl-C to stop).
+FUZZ_FLAGS = -g -O1 -fsanitize=fuzzer,address,undefined -Ilib
+
+fuzz: fuzz_decode fuzz_identify
+
+fuzz_decode: tests/fuzz/fuzz_decode.c $(LIB_OBJ:.o=.c)
+	$(CC) $(FUZZ_FLAGS) -o $@ tests/fuzz/fuzz_decode.c \
+		lib/decode.c lib/identify.c lib/quirc.c lib/version_db.c -lm
+
+fuzz_identify: tests/fuzz/fuzz_identify.c $(LIB_OBJ:.o=.c)
+	$(CC) $(FUZZ_FLAGS) -o $@ tests/fuzz/fuzz_identify.c \
+		lib/decode.c lib/identify.c lib/quirc.c lib/version_db.c -lm
 
 v4l: quirc-scanner
 
@@ -173,6 +200,8 @@ clean:
 	rm -f */*/*.o
 	rm -f */*.lo
 	rm -f unit_tests
+	rm -f check_corpus
+	rm -f fuzz_decode fuzz_identify
 	rm -f libquirc.a
 	rm -f libquirc.$(LIB_SUFFIX)
 	rm -f libquirc.$(VERSIONED_LIB_SUFFIX)

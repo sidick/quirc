@@ -9,6 +9,11 @@ libquirc.so*
 libquirc.dylib*
 libquirc.*.dylib
 unit_tests
+check_corpus
+fuzz_decode
+fuzz_identify
+crash-*
+leak-*
 .*.swp
 *~
 .DS_Store

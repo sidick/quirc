@@ -1,0 +1,13 @@
+# quirc regression corpus manifest
+# <image filename> <TAB> <expected decoded payload>
+numeric_v1.png	1234567890
+alpha_v1.png	HELLO WORLD-123
+byte_v3.png	https://github.com/dlbeer/quirc
+ecc_l.png	error correction L
+ecc_h.png	error correction H
+ecc_q.png	error correction Q
+byte_v10.png	A larger version ten code carrying a longer byte payload so the pipeline is exercised on bigger grids 012345678901234567890123456789
+rot_10deg.png	rotated ten degrees
+rot_25deg.png	rotated twenty five
+rot_45deg.png	rotated forty five
+small_modules.png	tight modules big quiet zone
