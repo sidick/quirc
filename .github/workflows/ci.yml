@@ -6,12 +6,63 @@ on:
   pull_request:
     branches: [main]
 
+# The build/test jobs only run when the change touches something other
+# than documentation. To keep them skippable while still being required
+# by branch protection, a single always-running `ci-success` gate job is
+# the required status check; it passes when the relevant jobs pass or
+# were legitimately skipped. See the bottom of this file.
 jobs:
+  changes:
+    name: detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: decide
+        run: |
+          set -eu
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base='${{ github.event.pull_request.base.sha }}'
+            head='${{ github.event.pull_request.head.sha }}'
+          else
+            # Push: run the full build unless we can cleanly diff the
+            # pushed range and find only docs.
+            base='${{ github.event.before }}'
+            head='${{ github.sha }}'
+          fi
+
+          # Fall back to building if we can't determine the diff (e.g.
+          # first push to a branch, where `before` is all zeroes).
+          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            echo "Could not resolve base commit; building."
+            exit 0
+          fi
+
+          files=$(git diff --name-only "$base" "$head")
+          echo "Changed files:"
+          echo "$files"
+
+          # Documentation-only patterns. Anything else triggers the build.
+          nondoc=$(echo "$files" | grep -vE '(\.md$|^LICENSE$)' || true)
+          if [ -n "$files" ] && [ -z "$nondoc" ]; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "Documentation-only change; skipping build jobs."
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
   # Library + unit tests, warnings-as-errors, across compilers, OSes and
   # the supported compile-time option variants.
   test:
     name: test (${{ matrix.os }}, ${{ matrix.cc }}, ${{ matrix.variant.name }})
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -32,10 +83,15 @@ jobs:
   # Unit tests + regression corpus under AddressSanitizer / UBSan.
   sanitizers:
     name: sanitizers (asan+ubsan)
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Install image libraries
+        env:
+          DEBIAN_FRONTEND: noninteractive
         run: sudo apt-get update && sudo apt-get install -y libjpeg-dev libpng-dev
       - name: Unit tests under sanitizers
         run: |
@@ -56,10 +112,15 @@ jobs:
   # build and link.
   tools:
     name: tools build
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Install dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
         run: |
           sudo apt-get update
           sudo apt-get install -y libjpeg-dev libpng-dev \
@@ -72,7 +133,10 @@ jobs:
   # that crash immediately.
   fuzz:
     name: fuzz smoke
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Build fuzzers
@@ -81,3 +145,39 @@ jobs:
         run: ./fuzz_decode -max_total_time=60 tests/fuzz/corpus_decode
       - name: Fuzz identify (60s)
         run: ./fuzz_identify -max_total_time=60 tests/fuzz/corpus_identify
+
+  # Single required status check. Always runs, so branch protection never
+  # deadlocks waiting for a skipped job. Passes when every build job
+  # either succeeded or was skipped (documentation-only change), and
+  # fails if any of them failed or was cancelled.
+  ci-success:
+    name: ci-success
+    needs: [changes, test, sanitizers, tools, fuzz]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify results
+        run: |
+          echo "changes:    ${{ needs.changes.result }}"
+          echo "test:       ${{ needs.test.result }}"
+          echo "sanitizers: ${{ needs.sanitizers.result }}"
+          echo "tools:      ${{ needs.tools.result }}"
+          echo "fuzz:       ${{ needs.fuzz.result }}"
+
+          # The gatekeeper itself depends on `changes` succeeding.
+          if [ "${{ needs.changes.result }}" != "success" ]; then
+            echo "changes job did not succeed"; exit 1
+          fi
+
+          for r in \
+            "${{ needs.test.result }}" \
+            "${{ needs.sanitizers.result }}" \
+            "${{ needs.tools.result }}" \
+            "${{ needs.fuzz.result }}"; do
+            # 'success' and 'skipped' are acceptable; anything else fails.
+            if [ "$r" != "success" ] && [ "$r" != "skipped" ]; then
+              echo "A required build job did not pass: $r"
+              exit 1
+            fi
+          done
+          echo "All relevant checks passed (or were skipped)."
