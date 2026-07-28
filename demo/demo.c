@@ -123,6 +123,7 @@ static int main_loop(struct camera *cam, SDL_Surface *screen,
 		time_t now = time(NULL);
 		const struct camera_buffer *head;
 		const struct camera_parms *parms = camera_get_parms(cam);
+		int frame_ok = 1;
 
 		if (camera_dequeue_one(cam) < 0) {
 			perror("camera_dequeue_one");
@@ -134,9 +135,10 @@ static int main_loop(struct camera *cam, SDL_Surface *screen,
 		SDL_LockSurface(screen);
 		switch (parms->format) {
 		case CAMERA_FORMAT_MJPEG:
-			mjpeg_decode_rgb32(mj, head->addr, head->size,
-					   screen->pixels, screen->pitch,
-					   screen->w, screen->h);
+			if (mjpeg_decode_rgb32(mj, head->addr, head->size,
+					       screen->pixels, screen->pitch,
+					       screen->w, screen->h) < 0)
+				frame_ok = 0;
 			break;
 
 		case CAMERA_FORMAT_YUYV:
@@ -147,25 +149,33 @@ static int main_loop(struct camera *cam, SDL_Surface *screen,
 
 		default:
 			fprintf(stderr, "Unknown frame format\n");
+			SDL_UnlockSurface(screen);
 			return -1;
 		}
+
+		if (frame_ok) {
+			rgb32_to_luma(screen->pixels, screen->pitch,
+				      screen->w, screen->h,
+				      quirc_begin(q, NULL, NULL),
+				      screen->w);
+			quirc_end(q);
+		}
+		SDL_UnlockSurface(screen);
 
 		if (camera_enqueue_all(cam) < 0) {
 			perror("camera_enqueue_all");
 			return -1;
 		}
 
-		rgb32_to_luma(screen->pixels, screen->pitch,
-			      screen->w, screen->h,
-			      quirc_begin(q, NULL, NULL),
-			      screen->w);
-		quirc_end(q);
-		SDL_UnlockSurface(screen);
-
-		draw_qr(screen, q, &dt);
-		if (want_frame_rate)
-			fat_text(screen, 5, 5, rate_text);
-		SDL_Flip(screen);
+		/* On a corrupt frame, keep displaying the previous image
+		 * rather than scanning stale pixel data.
+		 */
+		if (frame_ok) {
+			draw_qr(screen, q, &dt);
+			if (want_frame_rate)
+				fat_text(screen, 5, 5, rate_text);
+			SDL_Flip(screen);
+		}
 
 		while (SDL_PollEvent(&ev) > 0) {
 			if (ev.type == SDL_QUIT)

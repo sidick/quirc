@@ -198,9 +198,16 @@ static int scan_dir(const char *path, const char *filename,
 		if (ent->d_name[0] != '.') {
 			char fullpath[1024];
 			struct result_info sub;
+			int len;
 
-			snprintf(fullpath, sizeof(fullpath), "%s/%s",
-				 path, ent->d_name);
+			len = snprintf(fullpath, sizeof(fullpath), "%s/%s",
+				       path, ent->d_name);
+			if (len < 0 || len >= (int)sizeof(fullpath)) {
+				fprintf(stderr,
+					"%s/%s: path too long, skipping\n",
+					path, ent->d_name);
+				continue;
+			}
 			if (test_scan(fullpath, &sub) > 0) {
 				add_result(info, &sub);
 				count++;

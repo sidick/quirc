@@ -14,6 +14,7 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,13 +40,25 @@ static const char *data_type_str(int dt)
 
 void dump_data(const struct quirc_data *data)
 {
+	int i;
+
 	printf("    Version: %d\n", data->version);
 	printf("    ECC level: %c\n", "MLHQ"[data->ecc_level]);
 	printf("    Mask: %d\n", data->mask);
 	printf("    Data type: %d (%s)\n",
 	    data->data_type, data_type_str(data->data_type));
 	printf("    Length: %d\n", data->payload_len);
-	printf("    Payload: %s\n", data->payload);
+	/* Escape non-printable payload bytes: they are untrusted input
+	 * and could carry terminal control sequences.
+	 */
+	printf("    Payload: ");
+	for (i = 0; i < data->payload_len; i++) {
+		if (isprint(data->payload[i]))
+			putchar(data->payload[i]);
+		else
+			printf("\\x%02x", data->payload[i]);
+	}
+	printf("\n");
 
 	if (data->eci)
 		printf("    ECI: %d\n", data->eci);
@@ -270,7 +283,7 @@ int load_png(struct quirc *q, const char *filename)
 	rowbytes = png_get_rowbytes(png_ptr, info_ptr);
 	if (rowbytes != width) {
 		fprintf(stderr,
-		    "load_png: expected rowbytes to be %u but got %u\n",
+		    "load_png: expected rowbytes to be %d but got %d\n",
 		    width, rowbytes);
 		goto out;
 	}

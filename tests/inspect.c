@@ -198,7 +198,7 @@ static int sdl_examine(struct quirc *q)
 		return -1;
 	}
 
-	while (SDL_WaitEvent(&ev) >= 0) {
+	while (SDL_WaitEvent(&ev) > 0) {
 		int i;
 
 		if (ev.type == SDL_QUIT)

@@ -60,7 +60,7 @@ static int gcd(int a, int b)
 
 static void frac_reduce(const struct v4l2_fract *f, struct v4l2_fract *g)
 {
-	const int x = gcd(f->numerator, f->denominator);
+	int x = gcd(f->numerator, f->denominator);
 	int n = f->numerator;
 	int d = f->denominator;
 
@@ -68,6 +68,12 @@ static void frac_reduce(const struct v4l2_fract *f, struct v4l2_fract *g)
 		n = -n;
 		d = -d;
 	}
+
+	/* gcd(0, 0) is 0; leave a 0/0 fraction untouched rather than
+	 * dividing by zero.
+	 */
+	if (!x)
+		x = 1;
 
 	g->numerator = n / x;
 	g->denominator = d / x;
@@ -77,7 +83,7 @@ static void frac_add(const struct v4l2_fract *a, const struct v4l2_fract *b,
 		     struct v4l2_fract *r)
 {
 	r->numerator = a->numerator * b->denominator +
-		       b->numerator * b->denominator;
+		       b->numerator * a->denominator;
 	r->denominator = a->denominator * b->denominator;
 
 	frac_reduce(r, r);
@@ -87,7 +93,7 @@ static void frac_sub(const struct v4l2_fract *a, const struct v4l2_fract *b,
 		     struct v4l2_fract *r)
 {
 	r->numerator = a->numerator * b->denominator -
-		       b->numerator * b->denominator;
+		       b->numerator * a->denominator;
 	r->denominator = a->denominator * b->denominator;
 
 	frac_reduce(r, r);
@@ -95,7 +101,13 @@ static void frac_sub(const struct v4l2_fract *a, const struct v4l2_fract *b,
 
 static int frac_cmp(const struct v4l2_fract *a, const struct v4l2_fract *b)
 {
-	return a->numerator * b->denominator - b->numerator * b->denominator;
+	/* v4l2_fract fields are __u32; cross-multiply in 64 bits so
+	 * large driver-supplied values can't overflow or wrap.
+	 */
+	const long long d = (long long)a->numerator * b->denominator -
+			    (long long)b->numerator * a->denominator;
+
+	return (d > 0) - (d < 0);
 }
 
 static void frac_mul(const struct v4l2_fract *a, const struct v4l2_fract *b,
@@ -120,18 +132,26 @@ static int frac_cmp_ref(const struct v4l2_fract *ref,
 			const struct v4l2_fract *a,
 			const struct v4l2_fract *b)
 {
-	struct v4l2_fract da;
-	struct v4l2_fract db;
+	/* Compare |a - ref| with |b - ref|. The __u32 fraction fields
+	 * can't represent negative differences, so do the arithmetic in
+	 * signed 64 bits: |a - ref| < |b - ref| iff
+	 * |a.n*ref.d - ref.n*a.d| * b.d < |b.n*ref.d - ref.n*b.d| * a.d
+	 * (the ref.d factors cancel).
+	 */
+	long long da = (long long)a->numerator * ref->denominator -
+		       (long long)ref->numerator * a->denominator;
+	long long db = (long long)b->numerator * ref->denominator -
+		       (long long)ref->numerator * b->denominator;
 
-	frac_sub(a, ref, &da);
-	frac_sub(b, ref, &db);
+	if (da < 0)
+		da = -da;
+	if (db < 0)
+		db = -db;
 
-	if (da.numerator < 0)
-		da.numerator = -da.numerator;
-	if (db.numerator < 0)
-		db.numerator = -db.numerator;
+	da *= b->denominator;
+	db *= a->denominator;
 
-	return frac_cmp(&da, &db);
+	return (da > db) - (da < db);
 }
 
 /************************************************************************
@@ -152,7 +172,7 @@ static camera_format_t map_fmt(uint32_t pf)
 static int find_best_format(int fd, uint32_t *fmt_ret)
 {
 	struct v4l2_fmtdesc best;
-	int i = 1;
+	int i = 0;
 
 	memset(&best, 0, sizeof(best));
 	best.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
@@ -211,7 +231,7 @@ static int find_best_size(int fd, uint32_t pixel_format,
 			  int *ret_w, int *ret_h)
 {
 	struct v4l2_frmsizeenum best;
-	int i = 1;
+	int i = 0;
 
 	memset(&best, 0, sizeof(best));
 	best.index = 0;
@@ -262,7 +282,7 @@ static int find_best_rate(int fd, uint32_t pixel_format,
 		.denominator = target_d
 	};
 	struct v4l2_frmivalenum best;
-	int i = 1;
+	int i = 0;
 
 	memset(&best, 0, sizeof(best));
 	best.index = 0;
@@ -276,16 +296,32 @@ static int find_best_rate(int fd, uint32_t pixel_format,
 	if (best.type != V4L2_FRMIVAL_TYPE_DISCRETE) {
 		struct v4l2_fract t;
 
+		/* A zero denominator anywhere, or a zero step, would
+		 * divide by zero below; don't trust the driver.
+		 */
+		if (!best.stepwise.min.denominator ||
+		    !best.stepwise.max.denominator ||
+		    !best.stepwise.step.numerator ||
+		    !best.stepwise.step.denominator) {
+			errno = EINVAL;
+			return -1;
+		}
+
 		if (frac_cmp(&target, &best.stepwise.min) < 0) {
 			*ret_n = best.stepwise.min.numerator;
 			*ret_d = best.stepwise.min.denominator;
+			return 0;
 		}
 
 		if (frac_cmp(&target, &best.stepwise.max) > 0) {
 			*ret_n = best.stepwise.max.numerator;
 			*ret_d = best.stepwise.max.denominator;
+			return 0;
 		}
 
+		/* Round (target - min) to the nearest whole number of
+		 * steps and reconstruct the interval from min upwards.
+		 */
 		frac_sub(&target, &best.stepwise.min, &t);
 		frac_div(&t, &best.stepwise.step, &t);
 		if (t.numerator * 2 >= t.denominator)
@@ -293,7 +329,7 @@ static int find_best_rate(int fd, uint32_t pixel_format,
 		t.numerator /= t.denominator;
 		t.denominator = 1;
 		frac_mul(&t, &best.stepwise.step, &t);
-		frac_add(&t, &best.stepwise.max, &t);
+		frac_add(&t, &best.stepwise.min, &t);
 
 		if (frac_cmp(&t, &best.stepwise.max) > 0) {
 			*ret_n = best.stepwise.max.numerator;
@@ -477,8 +513,17 @@ int camera_map(struct camera *c, int buf_count)
 		buf.index = i;
 		buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
 		buf.memory = V4L2_MEMORY_MMAP;
-		if (ioctl(c->fd, VIDIOC_QUERYBUF, &buf) < 0)
+		if (ioctl(c->fd, VIDIOC_QUERYBUF, &buf) < 0) {
+			const int save = errno;
+
+			while (--i >= 0) {
+				cb = &c->buf_desc[i];
+				munmap(cb->addr, cb->size);
+			}
+
+			errno = save;
 			return -1;
+		}
 
 		cb->offset = buf.m.offset;
 		cb->size = buf.length;
