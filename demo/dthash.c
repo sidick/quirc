@@ -84,15 +84,21 @@ static uint32_t code_hash(const struct quirc_data *data)
 
 static void flush_old(struct dthash *d, time_t now)
 {
-	int i;
+	int i = 0;
 
-	for (i = 0; i < d->count; i++) {
+	while (i < d->count) {
 		struct dthash_code *c = &d->codes[i];
 
 		if (c->when + d->timeout <= now) {
-			if (i + 1 < d->count)
-				memcpy(c, &d->codes[d->count - 1], sizeof(*c));
+			/* Replace with the tail element and re-examine
+			 * slot i: the just-moved element may be expired
+			 * too.
+			 */
 			d->count--;
+			if (i < d->count)
+				memcpy(c, &d->codes[d->count], sizeof(*c));
+		} else {
+			i++;
 		}
 	}
 }
@@ -124,7 +130,7 @@ int dthash_seen(struct dthash *d, const struct quirc_data *data)
 	/* Otherwise, find a place to put it. If necessary, push the
 	 * oldset code out of the table.
 	 */
-	if (d->count + 1 < DTHASH_MAX_CODES) {
+	if (d->count < DTHASH_MAX_CODES) {
 		c = &d->codes[d->count++];
 	} else {
 		c = &d->codes[0];

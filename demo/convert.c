@@ -35,7 +35,7 @@ void yuyv_to_rgb32(const uint8_t *src, int src_pitch,
 		const uint8_t *srow = src + y * src_pitch;
 		uint8_t *drow = dst + y * dst_pitch;
 
-		for (x = 0; x < w; x += 2) {
+		for (x = 0; x + 1 < w; x += 2) {
 			/* ITU-R colorspace assumed */
 			int y0 = (int)srow[0] * 256;
 			int y1 = (int)srow[2] * 256;
@@ -56,6 +56,23 @@ void yuyv_to_rgb32(const uint8_t *src, int src_pitch,
 			srow += 4;
 			drow += 8;
 		}
+
+		if (w & 1) {
+			/* Odd width: the final pixel's truncated YUYV pair
+			 * carries only the Y and Cb bytes, so treat Cr as
+			 * neutral. Writing a full pair here would overrun
+			 * both source and destination rows.
+			 */
+			int y0 = (int)srow[0] * 256;
+			int cb = (int)srow[1] - 128;
+			int g = -cb * 88;
+			int b = 454 * cb;
+			int z;
+
+			CHANNEL_CLAMP(drow[0], z, y0, b);
+			CHANNEL_CLAMP(drow[1], z, y0, g);
+			CHANNEL_CLAMP(drow[2], z, y0, 0);
+		}
 	}
 }
 
@@ -70,11 +87,15 @@ void yuyv_to_luma(const uint8_t *src, int src_pitch,
 		const uint8_t *srow = src + y * src_pitch;
 		uint8_t *drow = dst + y * dst_pitch;
 
-		for (x = 0; x < w; x += 2) {
+		for (x = 0; x + 1 < w; x += 2) {
 			*(drow++) = srow[0];
 			*(drow++) = srow[2];
 			srow += 4;
 		}
+
+		/* Odd width: emit only the final pixel's luma byte */
+		if (w & 1)
+			*drow = srow[0];
 	}
 }
 

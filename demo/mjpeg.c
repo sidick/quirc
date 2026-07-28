@@ -208,8 +208,19 @@ int mjpeg_decode_rgb32(struct mjpeg_decoder *mj,
 		       const uint8_t *data, int datalen,
 		       uint8_t *out, int pitch, int max_w, int max_h)
 {
-	if (setjmp(mj->env))
+	/* volatile: assigned between setjmp and longjmp, then read in
+	 * the error path.
+	 */
+	uint8_t *volatile rgb = NULL;
+
+	if (setjmp(mj->env)) {
+		/* Reset the codec state machine so this persistent
+		 * decoder stays usable for subsequent frames.
+		 */
+		jpeg_abort_decompress(&mj->dinfo);
+		free(rgb);
 		return -1;
+	}
 
 	mj->dinfo.src->bytes_in_buffer = datalen;
 	mj->dinfo.src->next_input_byte = data;
@@ -222,12 +233,14 @@ int mjpeg_decode_rgb32(struct mjpeg_decoder *mj,
 	if (mj->dinfo.image_height > max_h ||
 	    mj->dinfo.image_width > max_w) {
 		fprintf(stderr, "MJPEG: frame too big\n");
+		jpeg_abort_decompress(&mj->dinfo);
 		return -1;
 	}
 
-	uint8_t *rgb = calloc(mj->dinfo.image_width, 3);
+	rgb = calloc(mj->dinfo.image_width, 3);
 	if (!rgb) {
 		fprintf(stderr, "memory allocation failed\n");
+		jpeg_abort_decompress(&mj->dinfo);
 		return -1;
 	}
 	while (mj->dinfo.output_scanline < mj->dinfo.image_height) {
@@ -245,6 +258,7 @@ int mjpeg_decode_rgb32(struct mjpeg_decoder *mj,
 		}
 	}
 	free(rgb);
+	rgb = NULL;	/* the error path must not free it again */
 
 	jpeg_finish_decompress(&mj->dinfo);
 
@@ -255,8 +269,13 @@ int mjpeg_decode_gray(struct mjpeg_decoder *mj,
 		      const uint8_t *data, int datalen,
 		      uint8_t *out, int pitch, int max_w, int max_h)
 {
-	if (setjmp(mj->env))
+	if (setjmp(mj->env)) {
+		/* Reset the codec state machine so this persistent
+		 * decoder stays usable for subsequent frames.
+		 */
+		jpeg_abort_decompress(&mj->dinfo);
 		return -1;
+	}
 
 	mj->dinfo.src->bytes_in_buffer = datalen;
 	mj->dinfo.src->next_input_byte = data;
@@ -269,6 +288,7 @@ int mjpeg_decode_gray(struct mjpeg_decoder *mj,
 	if (mj->dinfo.image_height > max_h ||
 	    mj->dinfo.image_width > max_w) {
 		fprintf(stderr, "MJPEG: frame too big\n");
+		jpeg_abort_decompress(&mj->dinfo);
 		return -1;
 	}
 

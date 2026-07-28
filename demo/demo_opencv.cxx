@@ -125,21 +125,33 @@ static int main_loop(VideoCapture &cap, struct quirc *q)
 
 		cap.read(frame);
 		if (frame.empty()) {
-			perror("empty frame");
+			fprintf(stderr, "empty frame\n");
 			return 0;
 		}
+
+		Mat gray;
+		cvtColor(frame, gray, COLOR_BGR2GRAY, 0);
 
 		int w;
 		int h;
 		uint8_t *buf = quirc_begin(q, &w, &h);
 
+		/* The capture backend may deliver frames of a different
+		 * size than CAP_PROP_FRAME_WIDTH/HEIGHT reported at
+		 * startup; writing such a frame into the old buffer
+		 * would overflow it. Resize the decoder to follow.
+		 */
+		if (gray.cols != w || gray.rows != h) {
+			if (quirc_resize(q, gray.cols, gray.rows) < 0) {
+				perror("couldn't allocate QR buffer");
+				return -1;
+			}
+			buf = quirc_begin(q, &w, &h);
+		}
+
 		/* convert frame into buf */
-		assert(frame.cols == w);
-		assert(frame.rows == h);
-		Mat gray;
-		cvtColor(frame, gray, COLOR_BGR2GRAY, 0);
-		for (int y = 0; y < gray.rows; y++) {
-			for (int x = 0; x < gray.cols; x++) {
+		for (int y = 0; y < h; y++) {
+			for (int x = 0; x < w; x++) {
 				buf[(y * w + x)] = gray.at<uint8_t>(y, x);
 			}
 		}
@@ -178,6 +190,14 @@ static int run_demo(void)
 
 	width = cap.get(CAP_PROP_FRAME_WIDTH);
 	height = cap.get(CAP_PROP_FRAME_HEIGHT);
+	if (width == 0 || height == 0) {
+		/* Some backends report nothing before the first frame;
+		 * start small and let main_loop resize to the actual
+		 * frame dimensions.
+		 */
+		width = 640;
+		height = 480;
+	}
 
 	qr = quirc_new();
 	if (!qr) {

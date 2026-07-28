@@ -19,13 +19,31 @@
 
 #include "demoutil.h"
 
+/* Payload bytes are untrusted input scanned from the wild; escape
+ * anything non-printable so a hostile QR code can't inject terminal
+ * control sequences.
+ */
+static void print_payload(const uint8_t *payload, int len)
+{
+	int i;
+
+	for (i = 0; i < len; i++) {
+		if (isprint(payload[i]))
+			putchar(payload[i]);
+		else
+			printf("\\x%02x", payload[i]);
+	}
+}
+
 void print_data(const struct quirc_data *data, struct dthash *dt,
 		int want_verbose)
 {
 	if (dthash_seen(dt, data))
 		return;
 
-	printf("==> %s\n", data->payload);
+	printf("==> ");
+	print_payload(data->payload, data->payload_len);
+	printf("\n");
 
 	if (want_verbose)
 		printf("    Version: %d, ECC: %c, Mask: %d, Type: %d\n\n",
@@ -52,6 +70,14 @@ int parse_size(const char *text, int *video_width, int *video_height)
 				w = w * 10 + text[i] - '0';
 			else
 				h = h * 10 + text[i] - '0';
+
+			/* Valid sizes are < 10000; bail out before a
+			 * longer digit string can overflow int.
+			 */
+			if (w >= 10000 || h >= 10000) {
+				fprintf(stderr, "Invalid size\n");
+				return -1;
+			}
 		} else {
 			fprintf(stderr, "Invalid character in size: %c\n",
 				text[i]);

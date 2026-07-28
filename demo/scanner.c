@@ -55,10 +55,13 @@ static int main_loop(struct camera *cam,
 
 		head = camera_get_head(cam);
 
+		int frame_ok = 1;
+
 		switch (parms->format) {
 		case CAMERA_FORMAT_MJPEG:
-			mjpeg_decode_gray(mj, head->addr, head->size,
-					  buf, w, w, h);
+			if (mjpeg_decode_gray(mj, head->addr, head->size,
+					      buf, w, w, h) < 0)
+				frame_ok = 0;
 			break;
 
 		case CAMERA_FORMAT_YUYV:
@@ -74,6 +77,10 @@ static int main_loop(struct camera *cam,
 			perror("camera_enqueue_all");
 			return -1;
 		}
+
+		/* Skip scanning frames that failed to decode */
+		if (!frame_ok)
+			continue;
 
 		quirc_end(q);
 
