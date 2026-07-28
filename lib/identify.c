@@ -290,13 +290,13 @@ static void flood_fill_seed(struct quirc *q,
 
 static uint8_t otsu(const struct quirc *q)
 {
-	unsigned int numPixels = q->w * q->h;
+	size_t numPixels = (size_t)q->w * (size_t)q->h;
 
 	// Calculate histogram
 	unsigned int histogram[UINT8_MAX + 1];
 	(void)memset(histogram, 0, sizeof(histogram));
 	uint8_t* ptr = q->image;
-	unsigned int length = numPixels;
+	size_t length = numPixels;
 	while (length--) {
 		uint8_t value = *ptr++;
 		histogram[value]++;
@@ -321,7 +321,7 @@ static uint8_t otsu(const struct quirc *q)
 			continue;
 
 		// Weighted foreground
-		const unsigned int q2 = numPixels - q1;
+		const size_t q2 = numPixels - q1;
 		if (q2 == 0)
 			break;
 
@@ -678,7 +678,19 @@ static void measure_grid_size(struct quirc *q, int index)
 
 	quirc_float_t grid_size_estimate = (ver_grid + hor_grid) * (quirc_float_t)(0.5);
 
-	int ver = (int)((grid_size_estimate - (quirc_float_t)(17.0 - 2.0)) * (quirc_float_t)(1./4));
+	quirc_float_t ver_est = (grid_size_estimate - (quirc_float_t)(17.0 - 2.0)) * (quirc_float_t)(1./4);
+
+	/* Clamp to the valid version range while still in floating point:
+	 * degenerate capstone geometry can produce wild estimates, and an
+	 * out-of-range float-to-int conversion is undefined behavior.
+	 */
+	int ver;
+	if (!(ver_est >= 1))
+		ver = 1;
+	else if (ver_est > QUIRC_MAX_VERSION)
+		ver = QUIRC_MAX_VERSION;
+	else
+		ver = (int)ver_est;
 
 	qr->grid_size =  4*ver + 17;
 }
@@ -1080,7 +1092,7 @@ static void pixels_setup(struct quirc *q, uint8_t threshold)
 
 	uint8_t* source = q->image;
 	quirc_pixel_t* dest = q->pixels;
-	int length = q->w * q->h;
+	size_t length = (size_t)q->w * (size_t)q->h;
 	while (length--) {
 		uint8_t value = *source++;
 		*dest++ = (value < threshold) ? QUIRC_PIXEL_BLACK : QUIRC_PIXEL_WHITE;
@@ -1118,14 +1130,16 @@ void quirc_end(struct quirc *q)
 void quirc_extract(const struct quirc *q, int index,
 		   struct quirc_code *code)
 {
-	const struct quirc_grid *qr = &q->grids[index];
+	const struct quirc_grid *qr;
 	int y;
 	int i = 0;
 
 	memset(code, 0, sizeof(*code));
 
-	if (index < 0 || index > q->num_grids)
+	if (index < 0 || index >= q->num_grids)
 		return;
+
+	qr = &q->grids[index];
 
 	perspective_map(qr->c, 0.0, 0.0, &code->corners[0]);
 	perspective_map(qr->c, qr->grid_size, 0.0, &code->corners[1]);

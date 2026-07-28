@@ -28,7 +28,9 @@ else
     VERSIONED_LIB_SUFFIX := $(LIB_SUFFIX).$(LIB_VERSION)
 endif
 
-CFLAGS ?= -O3 -Wall -fPIC
+# NDEBUG: a library must not abort() its host process on malformed input,
+# so internal QUIRC_ASSERT checks are compiled out of release builds.
+CFLAGS ?= -O3 -Wall -fPIC -DNDEBUG
 QUIRC_CFLAGS = -Ilib $(CFLAGS) $(SDL_CFLAGS)
 LIB_OBJ = \
     lib/decode.o \
@@ -47,9 +49,15 @@ OPENCV_CFLAGS := $(shell pkg-config --cflags opencv4 2>&1)
 OPENCV_LIBS = $(shell pkg-config --libs opencv4)
 QUIRC_CXXFLAGS = $(QUIRC_CFLAGS) $(OPENCV_CFLAGS) --std=c++17
 
-.PHONY: all v4l sdl opencv install uninstall clean
+.PHONY: all test v4l sdl opencv install uninstall clean
 
 all: libquirc.$(LIB_SUFFIX) qrtest
+
+test: unit_tests
+	./unit_tests
+
+unit_tests: tests/unit/unit_tests.o libquirc.a
+	$(CC) -o $@ tests/unit/unit_tests.o libquirc.a $(LDFLAGS) -lm
 
 v4l: quirc-scanner
 
@@ -113,7 +121,9 @@ uninstall:
 
 clean:
 	rm -f */*.o
+	rm -f */*/*.o
 	rm -f */*.lo
+	rm -f unit_tests
 	rm -f libquirc.a
 	rm -f libquirc.{$(LIB_SUFFIX),$(VERSIONED_LIB_SUFFIX)}
 	rm -f qrtest
