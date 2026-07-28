@@ -14,9 +14,19 @@
 # OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 CC ?= gcc
+AR ?= ar
 PREFIX ?= /usr/local
-SDL_CFLAGS := $(shell pkg-config --cflags sdl 2>&1)
-SDL_LIBS = $(shell pkg-config --libs sdl)
+INSTALL ?= install
+
+# pkg-config output for the optional SDL/OpenCV dependencies. Errors are
+# discarded so that a missing package leaves the flags empty (the
+# affected targets then fail with a clear missing-header message) rather
+# than injecting pkg-config's error text into every compiler command
+# line.
+SDL_CFLAGS := $(shell pkg-config --cflags sdl 2>/dev/null)
+SDL_LIBS := $(shell pkg-config --libs sdl 2>/dev/null)
+OPENCV_CFLAGS := $(shell pkg-config --cflags opencv4 2>/dev/null)
+OPENCV_LIBS := $(shell pkg-config --libs opencv4 2>/dev/null)
 
 LIB_VERSION = 1.2
 
@@ -31,7 +41,17 @@ endif
 # NDEBUG: a library must not abort() its host process on malformed input,
 # so internal QUIRC_ASSERT checks are compiled out of release builds.
 CFLAGS ?= -O3 -Wall -fPIC -DNDEBUG
-QUIRC_CFLAGS = -Ilib $(CFLAGS) $(SDL_CFLAGS)
+QUIRC_CFLAGS = -Ilib $(CFLAGS)
+
+# Apple's compiler doesn't search the Homebrew prefix by default, so
+# dependencies like libjpeg/libpng installed via brew wouldn't be found.
+ifeq ($(shell uname), Darwin)
+    BREW_PREFIX := $(shell brew --prefix 2>/dev/null)
+    ifneq ($(BREW_PREFIX),)
+        QUIRC_CFLAGS += -I$(BREW_PREFIX)/include
+        LDFLAGS += -L$(BREW_PREFIX)/lib
+    endif
+endif
 LIB_OBJ = \
     lib/decode.o \
     lib/identify.o \
@@ -45,8 +65,6 @@ DEMO_UTIL_OBJ = \
     demo/dthash.o \
     demo/demoutil.o
 
-OPENCV_CFLAGS := $(shell pkg-config --cflags opencv4 2>&1)
-OPENCV_LIBS = $(shell pkg-config --libs opencv4)
 QUIRC_CXXFLAGS = $(QUIRC_CFLAGS) $(OPENCV_CFLAGS) --std=c++17
 
 .PHONY: all test v4l sdl opencv install uninstall clean
@@ -85,11 +103,11 @@ quirc-scanner: $(DEMO_OBJ) $(DEMO_UTIL_OBJ) demo/scanner.o libquirc.a
 
 libquirc.a: $(LIB_OBJ)
 	rm -f $@
-	ar cru $@ $(LIB_OBJ)
+	$(AR) rc $@ $(LIB_OBJ)
 	ranlib $@
 
 libquirc.$(LIB_SUFFIX): libquirc.$(VERSIONED_LIB_SUFFIX)
-	ln -s $< $@
+	ln -sf $< $@
 
 libquirc.$(VERSIONED_LIB_SUFFIX): $(LIB_OBJ)
 	$(CC) -shared -o $@ $(LIB_OBJ) $(LDFLAGS) -lm
@@ -101,19 +119,50 @@ libquirc.$(VERSIONED_LIB_SUFFIX): $(LIB_OBJ)
 .cxx.o:
 	$(CXX) $(QUIRC_CXXFLAGS) -o $@ -c $<
 
+# Only these two objects need the SDL include flags; keeping them out of
+# QUIRC_CFLAGS means the library and non-SDL tools build identically
+# whether or not SDL is installed.
+demo/demo.o: demo/demo.c
+	$(CC) $(QUIRC_CFLAGS) $(SDL_CFLAGS) -o $@ -c $<
+
+tests/inspect.o: tests/inspect.c
+	$(CC) $(QUIRC_CFLAGS) $(SDL_CFLAGS) -o $@ -c $<
+
+# Header dependencies
+$(LIB_OBJ): lib/quirc.h lib/quirc_internal.h
+demo/camera.o: demo/camera.h
+demo/mjpeg.o: demo/mjpeg.h
+demo/convert.o: demo/convert.h
+demo/dthash.o: demo/dthash.h lib/quirc.h
+demo/demoutil.o: demo/demoutil.h demo/dthash.h lib/quirc.h
+demo/demo.o: demo/camera.h demo/mjpeg.h demo/convert.h demo/dthash.h \
+	demo/demoutil.h lib/quirc.h
+demo/scanner.o: demo/camera.h demo/mjpeg.h demo/convert.h demo/dthash.h \
+	demo/demoutil.h lib/quirc.h
+demo/demo_opencv.o: demo/camera.h demo/convert.h demo/dthash.h \
+	demo/demoutil.h lib/quirc.h
+tests/dbgutil.o: tests/dbgutil.h lib/quirc.h
+tests/qrtest.o: tests/dbgutil.h lib/quirc.h
+tests/inspect.o: tests/dbgutil.h lib/quirc.h lib/quirc_internal.h
+tests/inspect_opencv.o: tests/dbgutil.h lib/quirc.h lib/quirc_internal.h
+tests/unit/unit_tests.o: lib/quirc.h tests/unit/fixtures.h
+
 install: libquirc.a libquirc.$(LIB_SUFFIX) quirc-demo quirc-scanner
-	install -o root -g root -m 0644 lib/quirc.h $(DESTDIR)$(PREFIX)/include
-	install -o root -g root -m 0644 libquirc.a $(DESTDIR)$(PREFIX)/lib
-	install -o root -g root -m 0755 libquirc.$(VERSIONED_LIB_SUFFIX) \
+	$(INSTALL) -d $(DESTDIR)$(PREFIX)/include $(DESTDIR)$(PREFIX)/lib \
+		$(DESTDIR)$(PREFIX)/bin
+	$(INSTALL) -m 0644 lib/quirc.h $(DESTDIR)$(PREFIX)/include
+	$(INSTALL) -m 0644 libquirc.a $(DESTDIR)$(PREFIX)/lib
+	$(INSTALL) -m 0755 libquirc.$(VERSIONED_LIB_SUFFIX) \
 		$(DESTDIR)$(PREFIX)/lib
-	cp -d libquirc.$(LIB_SUFFIX) $(DESTDIR)$(PREFIX)/lib
-	install -o root -g root -m 0755 quirc-demo $(DESTDIR)$(PREFIX)/bin
-	# install -o root -g root -m 0755 quirc-demo-opencv $(DESTDIR)$(PREFIX)/bin
-	install -o root -g root -m 0755 quirc-scanner $(DESTDIR)$(PREFIX)/bin
+	ln -sf libquirc.$(VERSIONED_LIB_SUFFIX) \
+		$(DESTDIR)$(PREFIX)/lib/libquirc.$(LIB_SUFFIX)
+	$(INSTALL) -m 0755 quirc-demo $(DESTDIR)$(PREFIX)/bin
+	$(INSTALL) -m 0755 quirc-scanner $(DESTDIR)$(PREFIX)/bin
 
 uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/include/quirc.h
-	rm -f $(DESTDIR)$(PREFIX)/lib/libquirc.{$(LIB_SUFFIX),$(VERSIONED_LIB_SUFFIX)}
+	rm -f $(DESTDIR)$(PREFIX)/lib/libquirc.$(LIB_SUFFIX)
+	rm -f $(DESTDIR)$(PREFIX)/lib/libquirc.$(VERSIONED_LIB_SUFFIX)
 	rm -f $(DESTDIR)$(PREFIX)/lib/libquirc.a
 	rm -f $(DESTDIR)$(PREFIX)/bin/quirc-demo
 	rm -f $(DESTDIR)$(PREFIX)/bin/quirc-demo-opencv
@@ -125,7 +174,8 @@ clean:
 	rm -f */*.lo
 	rm -f unit_tests
 	rm -f libquirc.a
-	rm -f libquirc.{$(LIB_SUFFIX),$(VERSIONED_LIB_SUFFIX)}
+	rm -f libquirc.$(LIB_SUFFIX)
+	rm -f libquirc.$(VERSIONED_LIB_SUFFIX)
 	rm -f qrtest
 	rm -f inspect
 	rm -f inspect-opencv
