@@ -37,7 +37,7 @@ video stream is displayed on screen as it's received, and any QR codes
 recognised are highlighted in the image, with the decoded information both
 displayed on the image and printed on stdout.
 
-This requires: libjpeg, libpng, SDL, V4L2
+This requires: libjpeg, SDL, V4L2
 
 ### quirc-demo-opencv
 
@@ -118,7 +118,7 @@ You can specify one or several of the following targets if you don't want, or
 are unable to build everything:
 
 * libquirc.a
-* libquirc.so
+* libquirc.so (libquirc.dylib on macOS)
 * qrtest
 * inspect
 * inspect-opencv
