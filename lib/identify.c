@@ -97,6 +97,27 @@ static void perspective_setup(quirc_float_t *c,
 		hden;
 }
 
+/* Round to nearest and convert to int, defending against the degenerate
+ * perspective transforms possible on malformed input: a zero denominator
+ * yields an infinite or NaN coordinate, and converting a non-finite or
+ * out-of-range floating point value directly to int is undefined
+ * behavior. Callers treat out-of-image coordinates as misses, so
+ * saturating to the int range is safe.
+ */
+static int saturate_to_int(quirc_float_t v)
+{
+	v = rint(v);
+
+	if (v >= (quirc_float_t)2147483648.0)		/* > INT_MAX */
+		return INT_MAX;
+	if (v < (quirc_float_t)-2147483648.0)		/* < INT_MIN */
+		return INT_MIN;
+	if (v != v)					/* NaN */
+		return 0;
+
+	return (int)v;
+}
+
 static void perspective_map(const quirc_float_t *c,
 			    quirc_float_t u, quirc_float_t v, struct quirc_point *ret)
 {
@@ -104,8 +125,8 @@ static void perspective_map(const quirc_float_t *c,
 	quirc_float_t x = (c[0]*u + c[1]*v + c[2]) * den;
 	quirc_float_t y = (c[3]*u + c[4]*v + c[5]) * den;
 
-	ret->x = (int) rint(x);
-	ret->y = (int) rint(y);
+	ret->x = saturate_to_int(x);
+	ret->y = saturate_to_int(y);
 }
 
 static void perspective_unmap(const quirc_float_t *c,
@@ -601,8 +622,31 @@ static void find_alignment_pattern(struct quirc *q, int index)
 	perspective_unmap(c2->c, &b, &u, &v);
 	perspective_map(c2->c, u + (quirc_float_t)1.0, v, &c);
 
-	size_estimate = abs((a.x - b.x) * -(c.y - b.y) +
-			    (a.y - b.y) * (c.x - b.x));
+	/* a, b and c come from perspective_map, which saturates to the int
+	 * range on degenerate transforms. Compute the area estimate in 64
+	 * bits and bail out if the corner deltas are implausibly large (no
+	 * real alignment pattern is that far from the estimate); this keeps
+	 * the products well-defined and the spiral search below bounded.
+	 */
+	{
+		long long dx1 = (long long)a.x - b.x;
+		long long dy1 = (long long)a.y - b.y;
+		long long dx2 = (long long)c.x - b.x;
+		long long dy2 = (long long)c.y - b.y;
+		long long est;
+
+		if (llabs(dx1) > INT16_MAX || llabs(dy1) > INT16_MAX ||
+		    llabs(dx2) > INT16_MAX || llabs(dy2) > INT16_MAX)
+			return;
+
+		/* Clamp so the downstream size_estimate*100 and *2 stay
+		 * within int.
+		 */
+		est = llabs(dx1 * -dy2 + dy1 * dx2);
+		if (est > INT_MAX / 100)
+			est = INT_MAX / 100;
+		size_estimate = (int)est;
+	}
 
 	/* Spiral outwards from the estimate point until we find something
 	 * roughly the right size. Don't look too far from the estimate

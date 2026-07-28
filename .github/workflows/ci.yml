@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  # Library + unit tests, warnings-as-errors, across compilers, OSes and
+  # the supported compile-time option variants.
+  test:
+    name: test (${{ matrix.os }}, ${{ matrix.cc }}, ${{ matrix.variant.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        cc: [gcc, clang]
+        variant:
+          - { name: default, flags: "" }
+          - { name: max-regions, flags: "-DQUIRC_MAX_REGIONS=65534" }
+          - { name: float-tgmath, flags: "-DQUIRC_FLOAT_TYPE=float -DQUIRC_USE_TGMATH" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test
+        run: |
+          make CC=${{ matrix.cc }} \
+            CFLAGS="-O2 -Wall -Wextra -Werror -fPIC -DNDEBUG ${{ matrix.variant.flags }}" \
+            test
+
+  # Unit tests + regression corpus under AddressSanitizer / UBSan.
+  sanitizers:
+    name: sanitizers (asan+ubsan)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install image libraries
+        run: sudo apt-get update && sudo apt-get install -y libjpeg-dev libpng-dev
+      - name: Unit tests under sanitizers
+        run: |
+          make clean
+          make CC=clang \
+            CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -fPIC" \
+            LDFLAGS="-fsanitize=address,undefined" \
+            test
+      - name: Regression corpus under sanitizers
+        run: |
+          make clean
+          make CC=clang \
+            CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -fPIC" \
+            LDFLAGS="-fsanitize=address,undefined" \
+            corpus
+
+  # Ensure the demo/test programs (which need external libraries) still
+  # build and link.
+  tools:
+    name: tools build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libjpeg-dev libpng-dev \
+            libsdl1.2-dev libsdl-gfx1.2-dev libopencv-dev pkg-config
+      - name: Build qrtest, scanner, sdl and opencv tools
+        run: make qrtest v4l sdl opencv
+
+  # Short fuzzing smoke test: build both harnesses and run each briefly.
+  # Long campaigns are run out of band; this just catches regressions
+  # that crash immediately.
+  fuzz:
+    name: fuzz smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build fuzzers
+        run: make fuzz CC=clang
+      - name: Fuzz decode (60s)
+        run: ./fuzz_decode -max_total_time=60 tests/fuzz/corpus_decode
+      - name: Fuzz identify (60s)
+        run: ./fuzz_identify -max_total_time=60 tests/fuzz/corpus_identify
