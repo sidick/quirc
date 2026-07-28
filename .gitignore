@@ -6,6 +6,9 @@ qrtest
 inspect
 libquirc.a
 libquirc.so*
+libquirc.dylib*
+libquirc.*.dylib
+unit_tests
 .*.swp
 *~
 .DS_Store
